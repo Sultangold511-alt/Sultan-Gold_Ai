@@ -10,7 +10,7 @@ from telegram.ext import (
 )
 
 from market_data import get_gold_candles
-from analysis import analyze_trend
+from analysis import analyze_trend, compare_timeframes
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -61,35 +61,33 @@ async def price(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def analyze(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
-        candles = get_gold_candles(
+        h4_candles = get_gold_candles(
+            interval="4h",
+            outputsize=100
+        )
+
+        h1_candles = get_gold_candles(
             interval="1h",
             outputsize=100
         )
 
-        result = analyze_trend(candles)
+        result = compare_timeframes(h4_candles, h1_candles)
 
         message = (
             "👑 سلطان الذهب AI\n\n"
-            "📊 تحليل الاتجاه العام للذهب XAU/USD\n\n"
-            f"الاتجاه: {result['trend']}\n"
-            f"قوة الاتجاه: {result['strength']}\n"
-        )
-
-        if "short_average" in result:
-            message += (
-                f"المتوسط القصير: {result['short_average']}\n"
-                f"المتوسط الطويل: {result['long_average']}\n"
-            )
-
-        message += (
-            "\n⚠️ هذا تحليل فني أولي وليس نصيحة مالية. "
+            "📊 تحليل الاتجاه متعدد الفريمات\n\n"
+            f"اتجاه H4: {analyze_trend(h4_candles)['trend']}\n"
+            f"اتجاه H1: {analyze_trend(h1_candles)['trend']}\n\n"
+            f"الاتجاه العام: {result['direction']}\n"
+            f"الحالة: {result['message']}\n\n"
+            "⚠️ هذا تحليل فني أولي وليس نصيحة مالية. "
             "لا توجد إشارة دخول معتمدة."
         )
 
         await update.message.reply_text(message)
 
     except Exception:
-        logger.exception("Trend analysis failed")
+        logger.exception("Multi-timeframe analysis failed")
         await update.message.reply_text(
             "⚠️ تعذر تحليل الذهب حالياً."
         )
