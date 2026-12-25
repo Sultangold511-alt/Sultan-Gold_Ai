@@ -55,3 +55,24 @@ def compare_timeframes(h4_candles, h1_candles):
         "direction": "متعارض",
         "message": "يوجد اختلاف بين اتجاه H4 و H1"
     }
+def calculate_support_resistance(candles):
+    if not candles or len(candles) < 20:
+        return {
+            "support": None,
+            "resistance": None,
+            "status": "بيانات غير كافية"
+        }
+
+    recent_candles = candles[:20]
+
+    lows = [float(candle["low"]) for candle in recent_candles]
+    highs = [float(candle["high"]) for candle in recent_candles]
+
+    support = min(lows)
+    resistance = max(highs)
+
+    return {
+        "support": round(support, 3),
+        "resistance": round(resistance, 3),
+        "status": "تم حساب المناطق الأولية"
+    }
