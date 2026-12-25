@@ -13,7 +13,8 @@ from market_data import get_gold_candles
 from analysis import (
     analyze_trend,
     compare_timeframes,
-    calculate_support_resistance
+    calculate_support_resistance,
+    confirm_entry_m5
 )
 
 logging.basicConfig(level=logging.INFO)
@@ -28,15 +29,14 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "👑 أهلاً بك في سلطان الذهب AI\n\n"
         "نظام تحليل الذهب XAU/USD\n"
-        "محرك التحليل قيد التجهيز.\n\n"
+        "محرك التحليل قيد التطوير.\n\n"
         "SULTAN GOLD AI"
     )
 
 
 async def status(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
-        "🟢 البوت يعمل.\n"
-        "محرك تحليل الذهب قيد التجهيز."
+        "🟢 البوت يعمل."
     )
 
 
@@ -80,23 +80,39 @@ async def analyze(update: Update, context: ContextTypes.DEFAULT_TYPE):
             outputsize=100
         )
 
+        m5_candles = get_gold_candles(
+            interval="5min",
+            outputsize=100
+        )
+
         result = compare_timeframes(h4_candles, h1_candles)
+
         zones = calculate_support_resistance(m15_candles)
+
+        entry = confirm_entry_m5(
+            m5_candles,
+            result["direction"]
+        )
 
         h4_trend = analyze_trend(h4_candles)
         h1_trend = analyze_trend(h1_candles)
 
         message = (
             "👑 سلطان الذهب AI\n\n"
-            "📊 تحليل الاتجاه متعدد الفريمات\n\n"
+            "📊 تحليل الذهب متعدد الفريمات\n\n"
             f"اتجاه H4: {h4_trend['trend']}\n"
-            f"اتجاه H1: {h1_trend['trend']}\n\n"
+            f"اتجاه H1: {h1_trend['trend']}\n"
             f"الاتجاه العام: {result['direction']}\n"
-            f"الحالة: {result['message']}\n\n"
+            f"حالة الاتجاه: {result['message']}\n\n"
+            "📍 مناطق M15\n"
             f"الدعم: {zones['support']}\n"
             f"المقاومة: {zones['resistance']}\n\n"
+            "🎯 تأكيد الدخول M5\n"
+            f"التأكيد: {entry['confirmation']}\n"
+            f"قوة التأكيد: {entry['strength']}\n"
+            f"الحالة: {entry['signal']}\n\n"
             "⚠️ هذا تحليل فني أولي وليس نصيحة مالية. "
-            "لا توجد إشارة دخول معتمدة."
+            "لا توجد إشارة تداول معتمدة."
         )
 
         await update.message.reply_text(message)
