@@ -35,3 +35,23 @@ def analyze_trend(candles):
         "short_average": round(short_average, 3),
         "long_average": round(long_average, 3)
     }
+def compare_timeframes(h4_candles, h1_candles):
+    h4 = analyze_trend(h4_candles)
+    h1 = analyze_trend(h1_candles)
+
+    if h4["trend"] == "غير محدد" or h1["trend"] == "غير محدد":
+        return {
+            "direction": "غير محدد",
+            "message": "البيانات غير كافية للتحليل"
+        }
+
+    if h4["trend"] == h1["trend"]:
+        return {
+            "direction": h4["trend"],
+            "message": "الاتجاه متوافق بين H4 و H1"
+        }
+
+    return {
+        "direction": "متعارض",
+        "message": "يوجد اختلاف بين اتجاه H4 و H1"
+    }
