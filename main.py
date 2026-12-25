@@ -10,7 +10,11 @@ from telegram.ext import (
 )
 
 from market_data import get_gold_candles
-from analysis import analyze_trend, compare_timeframes
+from analysis import (
+    analyze_trend,
+    compare_timeframes,
+    calculate_support_resistance
+)
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -71,15 +75,26 @@ async def analyze(update: Update, context: ContextTypes.DEFAULT_TYPE):
             outputsize=100
         )
 
+        m15_candles = get_gold_candles(
+            interval="15min",
+            outputsize=100
+        )
+
         result = compare_timeframes(h4_candles, h1_candles)
+        zones = calculate_support_resistance(m15_candles)
+
+        h4_trend = analyze_trend(h4_candles)
+        h1_trend = analyze_trend(h1_candles)
 
         message = (
             "👑 سلطان الذهب AI\n\n"
             "📊 تحليل الاتجاه متعدد الفريمات\n\n"
-            f"اتجاه H4: {analyze_trend(h4_candles)['trend']}\n"
-            f"اتجاه H1: {analyze_trend(h1_candles)['trend']}\n\n"
+            f"اتجاه H4: {h4_trend['trend']}\n"
+            f"اتجاه H1: {h1_trend['trend']}\n\n"
             f"الاتجاه العام: {result['direction']}\n"
             f"الحالة: {result['message']}\n\n"
+            f"الدعم: {zones['support']}\n"
+            f"المقاومة: {zones['resistance']}\n\n"
             "⚠️ هذا تحليل فني أولي وليس نصيحة مالية. "
             "لا توجد إشارة دخول معتمدة."
         )
