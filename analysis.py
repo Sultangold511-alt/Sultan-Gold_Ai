@@ -76,3 +76,35 @@ def calculate_support_resistance(candles):
         "resistance": round(resistance, 3),
         "status": "تم حساب المناطق الأولية"
     }
+def confirm_entry_m5(candles, overall_trend):
+    if not candles or len(candles) < 30:
+        return {
+            "confirmation": "غير متوفر",
+            "strength": "بيانات غير كافية",
+            "signal": "لا توجد إشارة"
+        }
+
+    closes = [float(candle["close"]) for candle in candles]
+
+    short_average = sum(closes[:10]) / 10
+    long_average = sum(closes[:30]) / 30
+
+    if overall_trend == "صاعد" and short_average > long_average:
+        return {
+            "confirmation": "متوافق مع الاتجاه الصاعد",
+            "strength": "مبدئي",
+            "signal": "مراقبة فرصة شراء فقط"
+        }
+
+    if overall_trend == "هابط" and short_average < long_average:
+        return {
+            "confirmation": "متوافق مع الاتجاه الهابط",
+            "strength": "مبدئي",
+            "signal": "مراقبة فرصة بيع فقط"
+        }
+
+    return {
+        "confirmation": "غير متوافق",
+        "strength": "ضعيف",
+        "signal": "لا توجد إشارة دخول"
+    }
