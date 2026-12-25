@@ -9,6 +9,8 @@ from telegram.ext import (
     ContextTypes,
 )
 
+from market_data import get_gold_candles
+
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
@@ -33,6 +35,30 @@ async def status(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
+async def price(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    try:
+        candles = get_gold_candles(
+            interval="5min",
+            outputsize=2
+        )
+
+        latest = candles[0]
+
+        await update.message.reply_text(
+            "🟡 بيانات الذهب من Twelve Data\n\n"
+            f"السعر: {latest['close']}\n"
+            f"وقت آخر شمعة: {latest['datetime']}\n\n"
+            "هذه بيانات سعرية وليست إشارة تداول."
+        )
+
+    except Exception:
+        logger.exception("Gold price request failed")
+        await update.message.reply_text(
+            "⚠️ تعذر جلب بيانات الذهب حالياً. "
+            "سنراجع اتصال مزود البيانات."
+        )
+
+
 def main():
     if not TOKEN or not WEBHOOK_SECRET or not RENDER_URL:
         raise RuntimeError("Missing required environment variables")
@@ -41,6 +67,7 @@ def main():
 
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("status", status))
+    app.add_handler(CommandHandler("price", price))
 
     app.run_webhook(
         listen="0.0.0.0",
