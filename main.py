@@ -10,6 +10,7 @@ from telegram.ext import (
 )
 
 from market_data import get_gold_candles
+from analysis import analyze_trend
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -54,8 +55,43 @@ async def price(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except Exception:
         logger.exception("Gold price request failed")
         await update.message.reply_text(
-            "⚠️ تعذر جلب بيانات الذهب حالياً. "
-            "سنراجع اتصال مزود البيانات."
+            "⚠️ تعذر جلب بيانات الذهب حالياً."
+        )
+
+
+async def analyze(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    try:
+        candles = get_gold_candles(
+            interval="1h",
+            outputsize=100
+        )
+
+        result = analyze_trend(candles)
+
+        message = (
+            "👑 سلطان الذهب AI\n\n"
+            "📊 تحليل الاتجاه العام للذهب XAU/USD\n\n"
+            f"الاتجاه: {result['trend']}\n"
+            f"قوة الاتجاه: {result['strength']}\n"
+        )
+
+        if "short_average" in result:
+            message += (
+                f"المتوسط القصير: {result['short_average']}\n"
+                f"المتوسط الطويل: {result['long_average']}\n"
+            )
+
+        message += (
+            "\n⚠️ هذا تحليل فني أولي وليس نصيحة مالية. "
+            "لا توجد إشارة دخول معتمدة."
+        )
+
+        await update.message.reply_text(message)
+
+    except Exception:
+        logger.exception("Trend analysis failed")
+        await update.message.reply_text(
+            "⚠️ تعذر تحليل الذهب حالياً."
         )
 
 
@@ -68,6 +104,7 @@ def main():
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("status", status))
     app.add_handler(CommandHandler("price", price))
+    app.add_handler(CommandHandler("analyze", analyze))
 
     app.run_webhook(
         listen="0.0.0.0",
