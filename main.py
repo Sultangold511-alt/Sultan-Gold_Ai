@@ -89,29 +89,56 @@ async def analyze(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         zones = calculate_support_resistance(m15_candles)
 
+        h4_trend = analyze_trend(h4_candles)
+        h1_trend = analyze_trend(h1_candles)
+
         entry = confirm_entry_m5(
             m5_candles,
             result["direction"]
         )
 
-        h4_trend = analyze_trend(h4_candles)
-        h1_trend = analyze_trend(h1_candles)
+        # تقييم توافق قوة الاتجاه بين الفريمين
+        if (
+            h4_trend["strength"] == "قوي نسبياً"
+            and h1_trend["strength"] == "قوي نسبياً"
+            and result["direction"] in ["صاعد", "هابط"]
+        ):
+            overall_strength = "قوي نسبياً"
+
+        elif (
+            h4_trend["strength"] in ["قوي نسبياً", "متوسط"]
+            and h1_trend["strength"] in ["قوي نسبياً", "متوسط"]
+            and result["direction"] in ["صاعد", "هابط"]
+        ):
+            overall_strength = "متوسط"
+
+        else:
+            overall_strength = "ضعيف أو متردد"
 
         message = (
             "👑 سلطان الذهب AI\n\n"
             "📊 تحليل الذهب متعدد الفريمات\n\n"
+
             f"اتجاه H4: {h4_trend['trend']}\n"
+            f"قوة H4: {h4_trend['strength']}\n\n"
+
             f"اتجاه H1: {h1_trend['trend']}\n"
+            f"قوة H1: {h1_trend['strength']}\n\n"
+
             f"الاتجاه العام: {result['direction']}\n"
-            f"حالة الاتجاه: {result['message']}\n\n"
+            f"حالة الاتجاه: {result['message']}\n"
+            f"قوة الاتجاه العامة: {overall_strength}\n\n"
+
             "📍 مناطق M15\n"
             f"الدعم: {zones['support']}\n"
             f"المقاومة: {zones['resistance']}\n\n"
+
             "🎯 تأكيد الدخول M5\n"
             f"التأكيد: {entry['confirmation']}\n"
             f"قوة التأكيد: {entry['strength']}\n"
             f"الحالة: {entry['signal']}\n\n"
-            "⚠️ هذا تحليل فني أولي وليس نصيحة مالية. "
+
+            "⚠️ هذا تحليل فني تجريبي وليس نصيحة مالية. "
             "لا توجد إشارة تداول معتمدة."
         )
 
