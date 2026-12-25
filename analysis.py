@@ -1,7 +1,9 @@
 
 def analyze_trend(candles):
     """
-    تحليل الاتجاه باستخدام الشموع الأخيرة.
+    تحليل الاتجاه وقوته باستخدام المتوسطات
+    وحركة السعر وتوافق الشموع.
+    يفترض أن الشموع مرتبة من الأحدث إلى الأقدم.
     """
 
     if not candles or len(candles) < 30:
@@ -23,18 +25,58 @@ def analyze_trend(candles):
         trend = "عرضي"
 
     difference = abs(short_average - long_average)
-    strength = (
-        "قوي نسبياً"
-        if difference / long_average > 0.001
-        else "ضعيف أو متردد"
-    )
+    gap_percent = difference / long_average
+
+    # قياس حركة السعر خلال آخر 10 شموع
+    movement = (closes[0] - closes[9]) / closes[9]
+
+    # قياس توافق حركة الشموع مع الاتجاه
+    aligned_candles = 0
+
+    for i in range(9):
+        if trend == "صاعد" and closes[i] > closes[i + 1]:
+            aligned_candles += 1
+
+        elif trend == "هابط" and closes[i] < closes[i + 1]:
+            aligned_candles += 1
+
+    if trend == "عرضي":
+        strength = "ضعيف أو عرضي"
+
+    elif trend == "صاعد" and movement <= 0:
+        strength = "ضعيف أو متردد"
+
+    elif trend == "هابط" and movement >= 0:
+        strength = "ضعيف أو متردد"
+
+    elif (
+        gap_percent >= 0.001
+        and abs(movement) >= 0.0005
+        and aligned_candles >= 6
+    ):
+        strength = "قوي نسبياً"
+
+    elif (
+        gap_percent >= 0.0004
+        and abs(movement) >= 0.0002
+        and aligned_candles >= 5
+    ):
+        strength = "متوسط"
+
+    else:
+        strength = "ضعيف أو متردد"
 
     return {
         "trend": trend,
         "strength": strength,
         "short_average": round(short_average, 3),
-        "long_average": round(long_average, 3)
+        "long_average": round(long_average, 3),
+        "gap_percent": round(gap_percent * 100, 4),
+        "movement_percent": round(movement * 100, 4),
+        "aligned_candles": aligned_candles
     }
+
+
 def compare_timeframes(h4_candles, h1_candles):
     h4 = analyze_trend(h4_candles)
     h1 = analyze_trend(h1_candles)
@@ -55,6 +97,8 @@ def compare_timeframes(h4_candles, h1_candles):
         "direction": "متعارض",
         "message": "يوجد اختلاف بين اتجاه H4 و H1"
     }
+
+
 def calculate_support_resistance(candles):
     if not candles or len(candles) < 20:
         return {
@@ -76,6 +120,8 @@ def calculate_support_resistance(candles):
         "resistance": round(resistance, 3),
         "status": "تم حساب المناطق الأولية"
     }
+
+
 def confirm_entry_m5(candles, overall_trend):
     if not candles or len(candles) < 30:
         return {
