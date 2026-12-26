@@ -3,7 +3,7 @@ import os
 import asyncio
 import logging
 
-from datetime import datetime, timezone
+from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from telegram import Update
@@ -14,20 +14,12 @@ from telegram.ext import (
 )
 
 from market_data import (
-    get_gold_candles,
-    check_candle_data,
+    get_market_candles,
     check_candle_freshness,
 )
 
 from market_session import get_market_session
-
-from analysis import (
-    analyze_trend,
-    compare_timeframes,
-    calculate_support_resistance,
-    confirm_entry_m5,
-    evaluate_signal,
-)
+from analysis import evaluate_signal
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -37,8 +29,9 @@ WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET")
 RENDER_URL = os.getenv("RENDER_EXTERNAL_URL")
 
 DAMASCUS = ZoneInfo("Asia/Damascus")
+
 MAX_SIGNALS_PER_DAY = 4
-MONITOR_INTERVAL = 60
+MONITOR_INTERVAL = 180
 
 TIMEFRAMES = {
     "H4": "4h",
@@ -47,26 +40,41 @@ TIMEFRAMES = {
     "M5": "5min",
 }
 
+ASSETS = {
+    "GOLD": {
+        "symbol": "XAU/USD",
+        "name": "الذهب",
+        "crypto": False,
+    },
+    "BTC": {
+        "symbol": "BTC/USD",
+        "name": "البيتكوين",
+        "crypto": True,
+    },
+}
+
 monitor_task = None
 
 
-def scan_market():
-    state, message = get_market_session()
+def scan_market(symbol, crypto=False):
+    if not crypto:
+        state, message = get_market_session()
 
-    if state == "closed":
-        return None, None, message
+        if state == "closed":
+            return None, None, message
 
     candles = {}
 
     for name, interval in TIMEFRAMES.items():
-        candles[name] = get_gold_candles(
+        candles[name] = get_market_candles(
+            symbol=symbol,
             interval=interval,
-            outputsize=100
+            outputsize=100,
         )
 
         freshness = check_candle_freshness(
             candles[name],
-            interval
+            interval,
         )
 
         if not freshness["fresh"]:
@@ -87,9 +95,10 @@ def scan_market():
     return signal, candle_time, None
 
 
-def format_signal(signal):
+def format_signal(signal, asset_name):
     return (
         "👑 سلطان الذهب AI\n\n"
+        f"📊 الأصل: {asset_name}\n"
         "🚨 فرصة تداول تجريبية\n\n"
         f"التصنيف: {signal['grade']}\n"
         f"الاتجاه: {signal['direction']}\n\n"
@@ -104,41 +113,93 @@ def format_signal(signal):
     )
 
 
+async def is_owner(update, context):
+    owner_id = context.application.bot_data.get("owner_chat_id")
+    chat_id = update.effective_chat.id if update.effective_chat else None
+
+    if owner_id is None or chat_id != owner_id:
+        if update.message:
+            await update.message.reply_text(
+                "🔒 هذا البوت مخصص لصاحبه فقط."
+            )
+        return False
+
+    return True
+
+
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    context.application.bot_data["owner_chat_id"] = (
-        update.effective_chat.id
-    )
+    chat_id = update.effective_chat.id
+    owner_id = context.application.bot_data.get("owner_chat_id")
+
+    if owner_id is None:
+        context.application.bot_data["owner_chat_id"] = chat_id
+
+    elif owner_id != chat_id:
+        await update.message.reply_text(
+            "🔒 البوت مخصص لصاحبه فقط."
+        )
+        return
 
     await update.message.reply_text(
         "👑 أهلاً بك في سلطان الذهب AI\n\n"
-        "🟢 تم تسجيل هذا الحساب لاستقبال التنبيهات.\n"
-        "📡 المراقبة التلقائية مفعّلة أثناء عمل الخدمة.\n"
+        "🟢 تم تسجيل حساب المالك.\n"
+        "📡 المراقبة التلقائية مفعّلة.\n\n"
+        "📊 الأصول:\n"
+        "🟡 الذهب XAU/USD\n"
+        "₿ البيتكوين BTC/USD\n\n"
         "🎯 التصنيفات المستهدفة: A+ و A فقط.\n"
-        "🔒 التنبيهات لهذا الحساب فقط.\n\n"
+        "🔒 لا يوجد تنفيذ آلي للصفقات.\n\n"
         "استخدم /status لفحص البوت."
     )
 
 
 async def status(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await is_owner(update, context):
+        return
+
+    now = datetime.now(DAMASCUS)
+    paused = context.application.bot_data.get(
+        "alerts_paused", False
+    )
+
+    today = now.date()
+    signal_day = context.application.bot_data.get("signal_day")
+
+    if signal_day != today:
+        count = 0
+    else:
+        count = context.application.bot_data.get(
+            "daily_signal_count", 0
+        )
+
+    last_scan = context.application.bot_data.get(
+        "last_scan_at", "لم يبدأ الفحص بعد"
+    )
+
     await update.message.reply_text(
-        "🟢 البوت يعمل.\n"
-        "📡 المراقبة التلقائية مهيأة."
+        "👑 سلطان الذهب AI\n\n"
+        "🟢 الخدمة تعمل\n"
+        "📡 المراقبة التلقائية مفعّلة\n"
+        f"🔔 التنبيهات: {'⏸️ متوقفة' if paused else '🟢 مفعّلة'}\n\n"
+        f"📊 إشارات اليوم: {count}/{MAX_SIGNALS_PER_DAY}\n"
+        f"🕒 آخر فحص: {last_scan}\n"
+        f"📅 الوقت: {now:%Y-%m-%d %H:%M:%S}"
     )
 
 
 async def market_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await is_owner(update, context):
+        return
+
     try:
         state, message = get_market_session()
         icon = "🔴" if state == "closed" else "🟡"
-        now = datetime.now(timezone.utc)
 
         await update.message.reply_text(
             "👑 سلطان الذهب AI\n\n"
-            "🌍 فحص حالة سوق الذهب\n\n"
-            f"الحالة: {icon} {message}\n"
-            f"وقت الفحص: {now:%Y-%m-%d %H:%M:%S} UTC\n\n"
-            "ℹ️ الجدول الأسبوعي تقريبي، "
-            "ولا يتحقق من عطلات الوسيط."
+            f"الذهب: {icon} {message}\n"
+            "البيتكوين: 🟢 يعمل على مدار الساعة\n\n"
+            "ℹ️ جدول الذهب الأسبوعي تقريبي."
         )
 
     except Exception:
@@ -149,16 +210,18 @@ async def market_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def price(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await is_owner(update, context):
+        return
+
     try:
         candles = await asyncio.to_thread(
-            get_gold_candles, "5min", 2
+            get_market_candles, "XAU/USD", "5min", 2
         )
-        latest = candles[0]
 
         await update.message.reply_text(
-            "🟡 بيانات الذهب من Twelve Data\n\n"
-            f"آخر إغلاق: {latest['close']}\n"
-            f"وقت الشمعة: {latest['datetime']} UTC\n\n"
+            "🟡 بيانات الذهب\n\n"
+            f"آخر إغلاق: {candles[0]['close']}\n"
+            f"وقت الشمعة: {candles[0]['datetime']} UTC\n"
             "هذه بيانات سعرية وليست إشارة تداول."
         )
 
@@ -169,52 +232,86 @@ async def price(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
 
 
+async def btc_price(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await is_owner(update, context):
+        return
+
+    try:
+        candles = await asyncio.to_thread(
+            get_market_candles, "BTC/USD", "5min", 2
+        )
+
+        await update.message.reply_text(
+            "₿ بيانات البيتكوين\n\n"
+            f"آخر إغلاق: {candles[0]['close']}\n"
+            f"وقت الشمعة: {candles[0]['datetime']} UTC\n"
+            "هذه بيانات سعرية وليست إشارة تداول."
+        )
+
+    except Exception:
+        logger.exception("Bitcoin price request failed")
+        await update.message.reply_text(
+            "⚠️ تعذر جلب بيانات البيتكوين حالياً. "
+            "قد لا يكون الزوج متاحاً لدى مزود البيانات."
+        )
+
+
 async def data_check(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await is_owner(update, context):
+        return
+
     try:
         message = (
             "🔍 فحص بيانات سلطان الذهب AI\n\n"
-            f"وقت الفحص: {datetime.now(timezone.utc):%Y-%m-%d %H:%M:%S} UTC\n\n"
+            f"وقت الفحص: {datetime.now(DAMASCUS):%Y-%m-%d %H:%M:%S}\n\n"
         )
 
-        for name, interval in TIMEFRAMES.items():
-            candles = await asyncio.to_thread(
-                get_gold_candles, interval, 100
-            )
+        for asset_key, asset in ASSETS.items():
+            message += f"📊 {asset['name']}\n"
 
-            result = await asyncio.to_thread(
-                check_candle_data, interval
-            )
+            for name, interval in TIMEFRAMES.items():
+                candles = await asyncio.to_thread(
+                    get_market_candles,
+                    asset["symbol"],
+                    interval,
+                    100,
+                )
 
-            freshness = check_candle_freshness(
-                candles, interval
-            )
+                freshness = check_candle_freshness(
+                    candles, interval
+                )
 
-            message += (
-                f"📊 {name}\n"
-                f"عدد الشموع: {result['count']}\n"
-                f"أحدث شمعة: {result['latest']} UTC\n"
-                f"الحداثة: {freshness['message']}\n"
-                f"الترتيب: {'صحيح' if result['correct_order'] else 'غير صحيح'}\n\n"
-            )
+                message += (
+                    f"{name}: {len(candles)} شمعة\n"
+                    f"الأحدث: {candles[0]['datetime']} UTC\n"
+                    f"الحداثة: {freshness['message']}\n\n"
+                )
 
         await update.message.reply_text(message)
 
     except Exception:
         logger.exception("Candle data check failed")
         await update.message.reply_text(
-            "⚠️ تعذر فحص بيانات الشموع."
+            "⚠️ تعذر فحص البيانات. راجع سجل الخدمة."
         )
 
 
-async def analyze(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def analyze_asset(update, context, asset_key):
+    if not await is_owner(update, context):
+        return
+
+    asset = ASSETS[asset_key]
+
     try:
         signal, candle_time, error = await asyncio.to_thread(
-            scan_market
+            scan_market,
+            asset["symbol"],
+            asset["crypto"],
         )
 
         if error:
             await update.message.reply_text(
-                f"⚠️ تعذر إصدار إشارة.\n{error}"
+                f"⚠️ تعذر إصدار إشارة {asset['name']}.\n{error}"
             )
             return
 
@@ -226,68 +323,166 @@ async def analyze(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
             await update.message.reply_text(
                 "👑 سلطان الذهب AI\n\n"
+                f"📊 الأصل: {asset['name']}\n"
                 f"🔍 نتيجة التحليل: {reason}\n"
                 "لا توجد إشارة تداول حالياً."
             )
             return
 
         await update.message.reply_text(
-            format_signal(signal)
+            format_signal(signal, asset["name"])
         )
 
     except Exception:
-        logger.exception("Analysis failed")
+        logger.exception("%s analysis failed", asset_key)
         await update.message.reply_text(
-            "⚠️ تعذر تحليل الذهب حالياً."
+            f"⚠️ تعذر تحليل {asset['name']} حالياً."
         )
 
 
+async def analyze(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await analyze_asset(update, context, "GOLD")
+
+
+async def analyze_btc(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await analyze_asset(update, context, "BTC")
+
+
+async def test_alert(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await is_owner(update, context):
+        return
+
+    await update.message.reply_text(
+        "👑 سلطان الذهب AI\n\n"
+        "🧪 هذا تنبيه تجريبي لاختبار وصول الرسائل.\n\n"
+        "🟡 الذهب: XAU/USD\n"
+        "₿ البيتكوين: BTC/USD\n\n"
+        "هذا ليس تحليلاً ولا إشارة تداول."
+    )
+
+
+async def pause(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await is_owner(update, context):
+        return
+
+    context.application.bot_data["alerts_paused"] = True
+
+    await update.message.reply_text(
+        "⏸️ تم إيقاف إرسال التنبيهات مؤقتاً.\n"
+        "المراقبة والفحص مستمران."
+    )
+
+
+async def resume(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await is_owner(update, context):
+        return
+
+    context.application.bot_data["alerts_paused"] = False
+
+    await update.message.reply_text(
+        "🟢 تم استئناف إرسال التنبيهات.\n"
+        "المراقبة مستمرة للذهب والبيتكوين."
+    )
+
+
 async def automatic_monitor(app: Application):
-    logger.info("Automatic gold monitor started")
+    logger.info("Automatic gold and bitcoin monitor started")
 
     while True:
         try:
             chat_id = app.bot_data.get("owner_chat_id")
 
             if chat_id:
-                signal, candle_time, error = (
-                    await asyncio.to_thread(scan_market)
-                )
+                now = datetime.now(DAMASCUS)
+                today = now.date()
 
-                if error:
-                    logger.info("Monitor skipped: %s", error)
+                if app.bot_data.get("signal_day") != today:
+                    app.bot_data["signal_day"] = today
+                    app.bot_data["daily_signal_count"] = 0
+                    app.bot_data["last_signal_keys"] = {}
 
-                elif signal and signal.get("valid"):
-                    now = datetime.now(DAMASCUS)
-                    today = now.date()
+                if "daily_signal_count" not in app.bot_data:
+                    app.bot_data["daily_signal_count"] = 0
 
-                    if app.bot_data.get("signal_day") != today:
-                        app.bot_data["signal_day"] = today
-                        app.bot_data["daily_signal_count"] = 0
-
-                    last_key = app.bot_data.get("last_signal_key")
-                    signal_key = (
-                        candle_time,
-                        signal["direction"],
-                        signal["grade"],
-                    )
-
-                    count = app.bot_data.get(
-                        "daily_signal_count", 0
-                    )
-
-                    if signal_key != last_key and count < MAX_SIGNALS_PER_DAY:
-                        await app.bot.send_message(
-                            chat_id=chat_id,
-                            text=format_signal(signal)
+                for asset_key, asset in ASSETS.items():
+                    try:
+                        signal, candle_time, error = (
+                            await asyncio.to_thread(
+                                scan_market,
+                                asset["symbol"],
+                                asset["crypto"],
+                            )
                         )
 
-                        app.bot_data["last_signal_key"] = signal_key
-                        app.bot_data["daily_signal_count"] = count + 1
+                        app.bot_data["last_scan_at"] = (
+                            datetime.now(DAMASCUS).strftime(
+                                "%Y-%m-%d %H:%M:%S"
+                            )
+                        )
 
-                        logger.info(
-                            "Automatic signal sent: %s",
-                            signal_key
+                        if error:
+                            logger.info(
+                                "%s monitor skipped: %s",
+                                asset_key,
+                                error,
+                            )
+                            continue
+
+                        if not signal or not signal.get("valid"):
+                            logger.info(
+                                "%s: no valid signal",
+                                asset_key,
+                            )
+                            continue
+
+                        if app.bot_data.get("alerts_paused", False):
+                            logger.info(
+                                "%s signal found, alerts paused",
+                                asset_key,
+                            )
+                            continue
+
+                        last_keys = app.bot_data.get(
+                            "last_signal_keys", {}
+                        )
+
+                        signal_key = (
+                            candle_time,
+                            signal["direction"],
+                            signal["grade"],
+                        )
+
+                        count = app.bot_data.get(
+                            "daily_signal_count", 0
+                        )
+
+                        if (
+                            signal_key != last_keys.get(asset_key)
+                            and count < MAX_SIGNALS_PER_DAY
+                        ):
+                            await app.bot.send_message(
+                                chat_id=chat_id,
+                                text=format_signal(
+                                    signal,
+                                    asset["name"],
+                                ),
+                            )
+
+                            last_keys[asset_key] = signal_key
+                            app.bot_data["last_signal_keys"] = last_keys
+
+                            app.bot_data["daily_signal_count"] = count + 1
+
+                            logger.info(
+                                "%s automatic signal sent: %s",
+                                asset_key,
+                                signal_key,
+                            )
+
+                    except Exception:
+                        logger.exception(
+                            "%s monitor scan failed",
+                            asset_key,
                         )
 
         except asyncio.CancelledError:
@@ -301,9 +496,11 @@ async def automatic_monitor(app: Application):
 
 async def post_init(app: Application):
     global monitor_task
-    monitor_task = asyncio.create_task(
-        automatic_monitor(app)
-    )
+
+    if monitor_task is None or monitor_task.done():
+        monitor_task = asyncio.create_task(
+            automatic_monitor(app)
+        )
 
 
 async def post_shutdown(app: Application):
@@ -316,6 +513,8 @@ async def post_shutdown(app: Application):
             await monitor_task
         except asyncio.CancelledError:
             pass
+
+        monitor_task = None
 
 
 def main():
@@ -335,9 +534,14 @@ def main():
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("status", status))
     app.add_handler(CommandHandler("price", price))
+    app.add_handler(CommandHandler("btc_price", btc_price))
     app.add_handler(CommandHandler("analyze", analyze))
+    app.add_handler(CommandHandler("analyze_btc", analyze_btc))
     app.add_handler(CommandHandler("data_check", data_check))
     app.add_handler(CommandHandler("market_status", market_status))
+    app.add_handler(CommandHandler("test_alert", test_alert))
+    app.add_handler(CommandHandler("pause", pause))
+    app.add_handler(CommandHandler("resume", resume))
 
     app.run_webhook(
         listen="0.0.0.0",
