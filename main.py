@@ -6,11 +6,17 @@ import logging
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from telegram import Update
+from telegram import (
+    Update,
+    ReplyKeyboardMarkup,
+    KeyboardButton,
+)
 from telegram.ext import (
     Application,
     CommandHandler,
+    MessageHandler,
     ContextTypes,
+    filters,
 )
 
 from market_data import (
@@ -52,6 +58,37 @@ ASSETS = {
         "crypto": True,
     },
 }
+
+# أزرار لوحة التحكم
+BTN_GOLD = "🟡 تحليل الذهب"
+BTN_BTC = "₿ تحليل البيتكوين"
+BTN_STATUS = "📊 حالة البوت"
+BTN_PRICES = "💰 الأسعار"
+BTN_PAUSE = "⏸️ إيقاف التنبيهات"
+BTN_RESUME = "🟢 تشغيل التنبيهات"
+
+def main_menu():
+    keyboard = [
+        [
+            KeyboardButton(BTN_GOLD),
+            KeyboardButton(BTN_BTC),
+        ],
+        [
+            KeyboardButton(BTN_STATUS),
+            KeyboardButton(BTN_PRICES),
+        ],
+        [
+            KeyboardButton(BTN_PAUSE),
+            KeyboardButton(BTN_RESUME),
+        ],
+    ]
+
+    return ReplyKeyboardMarkup(
+        keyboard,
+        resize_keyboard=True,
+        is_persistent=True,
+    )
+
 
 monitor_task = None
 
@@ -149,7 +186,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "₿ البيتكوين BTC/USD\n\n"
         "🎯 التصنيفات المستهدفة: A+ و A فقط.\n"
         "🔒 لا يوجد تنفيذ آلي للصفقات.\n\n"
-        "استخدم /status لفحص البوت."
+        "اختر الخدمة من لوحة الأزرار بالأسفل 👇",
+        reply_markup=main_menu(),
     )
 
 
@@ -183,7 +221,8 @@ async def status(update: Update, context: ContextTypes.DEFAULT_TYPE):
         f"🔔 التنبيهات: {'⏸️ متوقفة' if paused else '🟢 مفعّلة'}\n\n"
         f"📊 إشارات اليوم: {count}/{MAX_SIGNALS_PER_DAY}\n"
         f"🕒 آخر فحص: {last_scan}\n"
-        f"📅 الوقت: {now:%Y-%m-%d %H:%M:%S}"
+        f"📅 الوقت: {now:%Y-%m-%d %H:%M:%S}",
+        reply_markup=main_menu(),
     )
 
 
@@ -199,13 +238,15 @@ async def market_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "👑 سلطان الذهب AI\n\n"
             f"الذهب: {icon} {message}\n"
             "البيتكوين: 🟢 يعمل على مدار الساعة\n\n"
-            "ℹ️ جدول الذهب الأسبوعي تقريبي."
+            "ℹ️ جدول الذهب الأسبوعي تقريبي.",
+            reply_markup=main_menu(),
         )
 
     except Exception:
         logger.exception("Market session check failed")
         await update.message.reply_text(
-            "⚠️ تعذر فحص حالة السوق."
+            "⚠️ تعذر فحص حالة السوق.",
+            reply_markup=main_menu(),
         )
 
 
@@ -222,13 +263,15 @@ async def price(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "🟡 بيانات الذهب\n\n"
             f"آخر إغلاق: {candles[0]['close']}\n"
             f"وقت الشمعة: {candles[0]['datetime']} UTC\n"
-            "هذه بيانات سعرية وليست إشارة تداول."
+            "هذه بيانات سعرية وليست إشارة تداول.",
+            reply_markup=main_menu(),
         )
 
     except Exception:
         logger.exception("Gold price request failed")
         await update.message.reply_text(
-            "⚠️ تعذر جلب بيانات الذهب حالياً."
+            "⚠️ تعذر جلب بيانات الذهب حالياً.",
+            reply_markup=main_menu(),
         )
 
 
@@ -245,14 +288,51 @@ async def btc_price(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "₿ بيانات البيتكوين\n\n"
             f"آخر إغلاق: {candles[0]['close']}\n"
             f"وقت الشمعة: {candles[0]['datetime']} UTC\n"
-            "هذه بيانات سعرية وليست إشارة تداول."
+            "هذه بيانات سعرية وليست إشارة تداول.",
+            reply_markup=main_menu(),
         )
 
     except Exception:
         logger.exception("Bitcoin price request failed")
         await update.message.reply_text(
             "⚠️ تعذر جلب بيانات البيتكوين حالياً. "
-            "قد لا يكون الزوج متاحاً لدى مزود البيانات."
+            "قد لا يكون الزوج متاحاً لدى مزود البيانات.",
+            reply_markup=main_menu(),
+        )
+
+
+async def prices(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await is_owner(update, context):
+        return
+
+    try:
+        gold, btc = await asyncio.gather(
+            asyncio.to_thread(
+                get_market_candles, "XAU/USD", "5min", 2
+            ),
+            asyncio.to_thread(
+                get_market_candles, "BTC/USD", "5min", 2
+            ),
+        )
+
+        await update.message.reply_text(
+            "👑 سلطان الذهب AI\n"
+            "💰 آخر بيانات الأسعار\n\n"
+            "🟡 الذهب XAU/USD\n"
+            f"آخر إغلاق: {gold[0]['close']}\n"
+            f"الوقت: {gold[0]['datetime']} UTC\n\n"
+            "₿ البيتكوين BTC/USD\n"
+            f"آخر إغلاق: {btc[0]['close']}\n"
+            f"الوقت: {btc[0]['datetime']} UTC\n\n"
+            "هذه بيانات سعرية وليست إشارات تداول.",
+            reply_markup=main_menu(),
+        )
+
+    except Exception:
+        logger.exception("Combined prices request failed")
+        await update.message.reply_text(
+            "⚠️ تعذر جلب أسعار الأصلين حالياً.",
+            reply_markup=main_menu(),
         )
 
 
@@ -287,12 +367,16 @@ async def data_check(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     f"الحداثة: {freshness['message']}\n\n"
                 )
 
-        await update.message.reply_text(message)
+        await update.message.reply_text(
+            message,
+            reply_markup=main_menu(),
+        )
 
     except Exception:
         logger.exception("Candle data check failed")
         await update.message.reply_text(
-            "⚠️ تعذر فحص البيانات. راجع سجل الخدمة."
+            "⚠️ تعذر فحص البيانات. راجع سجل الخدمة.",
+            reply_markup=main_menu(),
         )
 
 
@@ -311,7 +395,8 @@ async def analyze_asset(update, context, asset_key):
 
         if error:
             await update.message.reply_text(
-                f"⚠️ تعذر إصدار إشارة {asset['name']}.\n{error}"
+                f"⚠️ تعذر إصدار إشارة {asset['name']}.\n{error}",
+                reply_markup=main_menu(),
             )
             return
 
@@ -325,18 +410,21 @@ async def analyze_asset(update, context, asset_key):
                 "👑 سلطان الذهب AI\n\n"
                 f"📊 الأصل: {asset['name']}\n"
                 f"🔍 نتيجة التحليل: {reason}\n"
-                "لا توجد إشارة تداول حالياً."
+                "لا توجد إشارة تداول حالياً.",
+                reply_markup=main_menu(),
             )
             return
 
         await update.message.reply_text(
-            format_signal(signal, asset["name"])
+            format_signal(signal, asset["name"]),
+            reply_markup=main_menu(),
         )
 
     except Exception:
         logger.exception("%s analysis failed", asset_key)
         await update.message.reply_text(
-            f"⚠️ تعذر تحليل {asset['name']} حالياً."
+            f"⚠️ تعذر تحليل {asset['name']} حالياً.",
+            reply_markup=main_menu(),
         )
 
 
@@ -357,7 +445,8 @@ async def test_alert(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "🧪 هذا تنبيه تجريبي لاختبار وصول الرسائل.\n\n"
         "🟡 الذهب: XAU/USD\n"
         "₿ البيتكوين: BTC/USD\n\n"
-        "هذا ليس تحليلاً ولا إشارة تداول."
+        "هذا ليس تحليلاً ولا إشارة تداول.",
+        reply_markup=main_menu(),
     )
 
 
@@ -369,7 +458,8 @@ async def pause(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     await update.message.reply_text(
         "⏸️ تم إيقاف إرسال التنبيهات مؤقتاً.\n"
-        "المراقبة والفحص مستمران."
+        "المراقبة والفحص مستمران.",
+        reply_markup=main_menu(),
     )
 
 
@@ -381,8 +471,35 @@ async def resume(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     await update.message.reply_text(
         "🟢 تم استئناف إرسال التنبيهات.\n"
-        "المراقبة مستمرة للذهب والبيتكوين."
+        "المراقبة مستمرة للذهب والبيتكوين.",
+        reply_markup=main_menu(),
     )
+
+
+# استقبال ضغطات أزرار لوحة التحكم
+async def menu_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await is_owner(update, context):
+        return
+
+    text = update.message.text
+
+    if text == BTN_GOLD:
+        await analyze(update, context)
+
+    elif text == BTN_BTC:
+        await analyze_btc(update, context)
+
+    elif text == BTN_STATUS:
+        await status(update, context)
+
+    elif text == BTN_PRICES:
+        await prices(update, context)
+
+    elif text == BTN_PAUSE:
+        await pause(update, context)
+
+    elif text == BTN_RESUME:
+        await resume(update, context)
 
 
 async def automatic_monitor(app: Application):
@@ -535,6 +652,7 @@ def main():
     app.add_handler(CommandHandler("status", status))
     app.add_handler(CommandHandler("price", price))
     app.add_handler(CommandHandler("btc_price", btc_price))
+    app.add_handler(CommandHandler("prices", prices))
     app.add_handler(CommandHandler("analyze", analyze))
     app.add_handler(CommandHandler("analyze_btc", analyze_btc))
     app.add_handler(CommandHandler("data_check", data_check))
@@ -542,6 +660,13 @@ def main():
     app.add_handler(CommandHandler("test_alert", test_alert))
     app.add_handler(CommandHandler("pause", pause))
     app.add_handler(CommandHandler("resume", resume))
+
+    app.add_handler(
+        MessageHandler(
+            filters.TEXT & ~filters.COMMAND,
+            menu_router,
+        )
+    )
 
     app.run_webhook(
         listen="0.0.0.0",
