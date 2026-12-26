@@ -6,11 +6,7 @@ import logging
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from telegram import (
-    Update,
-    ReplyKeyboardMarkup,
-    KeyboardButton,
-)
+from telegram import Update, ReplyKeyboardMarkup, KeyboardButton
 from telegram.ext import (
     Application,
     CommandHandler,
@@ -19,11 +15,7 @@ from telegram.ext import (
     filters,
 )
 
-from market_data import (
-    get_market_candles,
-    check_candle_freshness,
-)
-
+from market_data import get_market_candles, check_candle_freshness
 from market_session import get_market_session
 from analysis import evaluate_signal
 
@@ -59,7 +51,6 @@ ASSETS = {
     },
 }
 
-# أزرار لوحة التحكم
 BTN_GOLD = "🟡 تحليل الذهب"
 BTN_BTC = "₿ تحليل البيتكوين"
 BTN_STATUS = "📊 حالة البوت"
@@ -67,22 +58,19 @@ BTN_PRICES = "💰 الأسعار"
 BTN_PAUSE = "⏸️ إيقاف التنبيهات"
 BTN_RESUME = "🟢 تشغيل التنبيهات"
 
+monitor_task = None
+
+
+def now_text():
+    return datetime.now(DAMASCUS).strftime("%Y-%m-%d %H:%M:%S")
+
+
 def main_menu():
     keyboard = [
-        [
-            KeyboardButton(BTN_GOLD),
-            KeyboardButton(BTN_BTC),
-        ],
-        [
-            KeyboardButton(BTN_STATUS),
-            KeyboardButton(BTN_PRICES),
-        ],
-        [
-            KeyboardButton(BTN_PAUSE),
-            KeyboardButton(BTN_RESUME),
-        ],
+        [KeyboardButton(BTN_GOLD), KeyboardButton(BTN_BTC)],
+        [KeyboardButton(BTN_STATUS), KeyboardButton(BTN_PRICES)],
+        [KeyboardButton(BTN_PAUSE), KeyboardButton(BTN_RESUME)],
     ]
-
     return ReplyKeyboardMarkup(
         keyboard,
         resize_keyboard=True,
@@ -90,13 +78,9 @@ def main_menu():
     )
 
 
-monitor_task = None
-
-
 def scan_market(symbol, crypto=False):
     if not crypto:
         state, message = get_market_session()
-
         if state == "closed":
             return None, None, message
 
@@ -116,8 +100,7 @@ def scan_market(symbol, crypto=False):
 
         if not freshness["fresh"]:
             return None, None, (
-                f"بيانات {name} غير صالحة: "
-                f"{freshness['message']}"
+                f"بيانات {name} غير صالحة: {freshness['message']}"
             )
 
     signal = evaluate_signal(
@@ -127,9 +110,7 @@ def scan_market(symbol, crypto=False):
         candles["M5"],
     )
 
-    candle_time = candles["M5"][0]["datetime"]
-
-    return signal, candle_time, None
+    return signal, candles["M5"][0]["datetime"], None
 
 
 def format_signal(signal, asset_name):
@@ -170,7 +151,6 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if owner_id is None:
         context.application.bot_data["owner_chat_id"] = chat_id
-
     elif owner_id != chat_id:
         await update.message.reply_text(
             "🔒 البوت مخصص لصاحبه فقط."
@@ -191,42 +171,69 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
+def get_monitor_report(context):
+    data = context.application.bot_data
+    lines = []
+
+    lines.append(
+        f"🔄 آخر دورة مراقبة: {data.get('last_cycle_at', 'لم تبدأ')}"
+    )
+    lines.append(
+        f"🟢 حالة المهمة: {data.get('monitor_state', 'غير معروفة')}"
+    )
+
+    for key, asset in ASSETS.items():
+        item = data.get("asset_monitor", {}).get(key, {})
+        name = asset["name"]
+
+        lines.append(f"\n📊 {name}")
+        lines.append(
+            f"بدء الفحص: {item.get('started', 'لم يبدأ')}"
+        )
+        lines.append(
+            f"انتهاء الفحص: {item.get('finished', 'لم ينته')}"
+        )
+        lines.append(
+            f"النتيجة: {item.get('result', 'لم يتم الفحص')}"
+        )
+
+    return "\n".join(lines)
+
+
 async def status(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await is_owner(update, context):
         return
 
+    data = context.application.bot_data
     now = datetime.now(DAMASCUS)
-    paused = context.application.bot_data.get(
-        "alerts_paused", False
+    paused = data.get("alerts_paused", False)
+
+    signal_day = data.get("signal_day")
+    count = (
+        data.get("daily_signal_count", 0)
+        if signal_day == now.date()
+        else 0
     )
 
-    today = now.date()
-    signal_day = context.application.bot_data.get("signal_day")
-
-    if signal_day != today:
-        count = 0
-    else:
-        count = context.application.bot_data.get(
-            "daily_signal_count", 0
-        )
-
-    last_scan = context.application.bot_data.get(
-        "last_scan_at", "لم يبدأ الفحص بعد"
-    )
+    monitor = data.get("monitor_state", "لم يبدأ")
+    last_cycle = data.get("last_cycle_at", "لم تبدأ")
+    last_error = data.get("monitor_error", "لا يوجد")
 
     await update.message.reply_text(
         "👑 سلطان الذهب AI\n\n"
         "🟢 الخدمة تعمل\n"
-        "📡 المراقبة التلقائية مفعّلة\n"
+        f"📡 حالة المراقبة: {monitor}\n"
         f"🔔 التنبيهات: {'⏸️ متوقفة' if paused else '🟢 مفعّلة'}\n\n"
         f"📊 إشارات اليوم: {count}/{MAX_SIGNALS_PER_DAY}\n"
-        f"🕒 آخر فحص: {last_scan}\n"
-        f"📅 الوقت: {now:%Y-%m-%d %H:%M:%S}",
+        f"🔄 آخر دورة مراقبة: {last_cycle}\n\n"
+        f"{get_monitor_report(context)}\n\n"
+        f"⚠️ آخر خطأ: {last_error}\n"
+        f"📅 الوقت الحالي: {now:%Y-%m-%d %H:%M:%S}",
         reply_markup=main_menu(),
     )
 
 
-async def market_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def market_status(update, context):
     if not await is_owner(update, context):
         return
 
@@ -237,11 +244,10 @@ async def market_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(
             "👑 سلطان الذهب AI\n\n"
             f"الذهب: {icon} {message}\n"
-            "البيتكوين: 🟢 يعمل على مدار الساعة\n\n"
+            "البيتكوين: 🟢 يعمل على مدار الساعة\n"
             "ℹ️ جدول الذهب الأسبوعي تقريبي.",
             reply_markup=main_menu(),
         )
-
     except Exception:
         logger.exception("Market session check failed")
         await update.message.reply_text(
@@ -250,7 +256,7 @@ async def market_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
 
 
-async def price(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def price(update, context):
     if not await is_owner(update, context):
         return
 
@@ -258,7 +264,6 @@ async def price(update: Update, context: ContextTypes.DEFAULT_TYPE):
         candles = await asyncio.to_thread(
             get_market_candles, "XAU/USD", "5min", 2
         )
-
         await update.message.reply_text(
             "🟡 بيانات الذهب\n\n"
             f"آخر إغلاق: {candles[0]['close']}\n"
@@ -266,7 +271,6 @@ async def price(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "هذه بيانات سعرية وليست إشارة تداول.",
             reply_markup=main_menu(),
         )
-
     except Exception:
         logger.exception("Gold price request failed")
         await update.message.reply_text(
@@ -275,7 +279,7 @@ async def price(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
 
 
-async def btc_price(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def btc_price(update, context):
     if not await is_owner(update, context):
         return
 
@@ -283,7 +287,6 @@ async def btc_price(update: Update, context: ContextTypes.DEFAULT_TYPE):
         candles = await asyncio.to_thread(
             get_market_candles, "BTC/USD", "5min", 2
         )
-
         await update.message.reply_text(
             "₿ بيانات البيتكوين\n\n"
             f"آخر إغلاق: {candles[0]['close']}\n"
@@ -291,17 +294,15 @@ async def btc_price(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "هذه بيانات سعرية وليست إشارة تداول.",
             reply_markup=main_menu(),
         )
-
     except Exception:
         logger.exception("Bitcoin price request failed")
         await update.message.reply_text(
-            "⚠️ تعذر جلب بيانات البيتكوين حالياً. "
-            "قد لا يكون الزوج متاحاً لدى مزود البيانات.",
+            "⚠️ تعذر جلب بيانات البيتكوين حالياً.",
             reply_markup=main_menu(),
         )
 
 
-async def prices(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def prices(update, context):
     if not await is_owner(update, context):
         return
 
@@ -327,7 +328,6 @@ async def prices(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "هذه بيانات سعرية وليست إشارات تداول.",
             reply_markup=main_menu(),
         )
-
     except Exception:
         logger.exception("Combined prices request failed")
         await update.message.reply_text(
@@ -336,17 +336,17 @@ async def prices(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
 
 
-async def data_check(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def data_check(update, context):
     if not await is_owner(update, context):
         return
 
     try:
         message = (
             "🔍 فحص بيانات سلطان الذهب AI\n\n"
-            f"وقت الفحص: {datetime.now(DAMASCUS):%Y-%m-%d %H:%M:%S}\n\n"
+            f"وقت الفحص: {now_text()}\n\n"
         )
 
-        for asset_key, asset in ASSETS.items():
+        for key, asset in ASSETS.items():
             message += f"📊 {asset['name']}\n"
 
             for name, interval in TIMEFRAMES.items():
@@ -357,9 +357,7 @@ async def data_check(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     100,
                 )
 
-                freshness = check_candle_freshness(
-                    candles, interval
-                )
+                freshness = check_candle_freshness(candles, interval)
 
                 message += (
                     f"{name}: {len(candles)} شمعة\n"
@@ -371,11 +369,10 @@ async def data_check(update: Update, context: ContextTypes.DEFAULT_TYPE):
             message,
             reply_markup=main_menu(),
         )
-
     except Exception:
         logger.exception("Candle data check failed")
         await update.message.reply_text(
-            "⚠️ تعذر فحص البيانات. راجع سجل الخدمة.",
+            "⚠️ تعذر فحص البيانات.",
             reply_markup=main_menu(),
         )
 
@@ -428,15 +425,15 @@ async def analyze_asset(update, context, asset_key):
         )
 
 
-async def analyze(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def analyze(update, context):
     await analyze_asset(update, context, "GOLD")
 
 
-async def analyze_btc(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def analyze_btc(update, context):
     await analyze_asset(update, context, "BTC")
 
 
-async def test_alert(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def test_alert(update, context):
     if not await is_owner(update, context):
         return
 
@@ -450,7 +447,7 @@ async def test_alert(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
-async def pause(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def pause(update, context):
     if not await is_owner(update, context):
         return
 
@@ -463,7 +460,7 @@ async def pause(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
-async def resume(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def resume(update, context):
     if not await is_owner(update, context):
         return
 
@@ -476,8 +473,7 @@ async def resume(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
-# استقبال ضغطات أزرار لوحة التحكم
-async def menu_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def menu_router(update, context):
     if not await is_owner(update, context):
         return
 
@@ -485,127 +481,117 @@ async def menu_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if text == BTN_GOLD:
         await analyze(update, context)
-
     elif text == BTN_BTC:
         await analyze_btc(update, context)
-
     elif text == BTN_STATUS:
         await status(update, context)
-
     elif text == BTN_PRICES:
         await prices(update, context)
-
     elif text == BTN_PAUSE:
         await pause(update, context)
-
     elif text == BTN_RESUME:
         await resume(update, context)
 
 
 async def automatic_monitor(app: Application):
-    logger.info("Automatic gold and bitcoin monitor started")
+    logger.info("Automatic monitor started")
+
+    data = app.bot_data
+    data["monitor_state"] = "يعمل"
+    data["asset_monitor"] = data.get("asset_monitor", {})
 
     while True:
         try:
-            chat_id = app.bot_data.get("owner_chat_id")
+            data["monitor_state"] = "يعمل"
+            data["last_cycle_at"] = now_text()
+            data["monitor_error"] = "لا يوجد"
 
-            if chat_id:
-                now = datetime.now(DAMASCUS)
-                today = now.date()
+            chat_id = data.get("owner_chat_id")
 
-                if app.bot_data.get("signal_day") != today:
-                    app.bot_data["signal_day"] = today
-                    app.bot_data["daily_signal_count"] = 0
-                    app.bot_data["last_signal_keys"] = {}
+            if data.get("signal_day") != datetime.now(DAMASCUS).date():
+                data["signal_day"] = datetime.now(DAMASCUS).date()
+                data["daily_signal_count"] = 0
+                data["last_signal_keys"] = {}
 
-                if "daily_signal_count" not in app.bot_data:
-                    app.bot_data["daily_signal_count"] = 0
+            for asset_key, asset in ASSETS.items():
+                item = data["asset_monitor"].setdefault(asset_key, {})
 
-                for asset_key, asset in ASSETS.items():
-                    try:
-                        signal, candle_time, error = (
-                            await asyncio.to_thread(
-                                scan_market,
-                                asset["symbol"],
-                                asset["crypto"],
-                            )
+                item["started"] = now_text()
+                item["result"] = "الفحص جارٍ"
+                item["finished"] = "لم ينته بعد"
+
+                try:
+                    signal, candle_time, error = await asyncio.to_thread(
+                        scan_market,
+                        asset["symbol"],
+                        asset["crypto"],
+                    )
+
+                    item["finished"] = now_text()
+
+                    if error:
+                        item["result"] = error
+                        continue
+
+                    if not signal or not signal.get("valid"):
+                        reason = (
+                            signal.get("reason", "لا توجد إشارة")
+                            if signal else "لا توجد إشارة"
+                        )
+                        item["result"] = f"لا توجد إشارة: {reason}"
+                        continue
+
+                    item["result"] = (
+                        f"فرصة {signal['grade']} - {signal['direction']}"
+                    )
+
+                    if not chat_id:
+                        item["result"] += " - لم يسجل حساب المالك"
+                        continue
+
+                    if data.get("alerts_paused", False):
+                        item["result"] += " - التنبيهات متوقفة"
+                        continue
+
+                    last_keys = data.get("last_signal_keys", {})
+                    signal_key = (
+                        candle_time,
+                        signal["direction"],
+                        signal["grade"],
+                    )
+
+                    count = data.get("daily_signal_count", 0)
+
+                    if (
+                        signal_key != last_keys.get(asset_key)
+                        and count < MAX_SIGNALS_PER_DAY
+                    ):
+                        await app.bot.send_message(
+                            chat_id=chat_id,
+                            text=format_signal(signal, asset["name"]),
                         )
 
-                        app.bot_data["last_scan_at"] = (
-                            datetime.now(DAMASCUS).strftime(
-                                "%Y-%m-%d %H:%M:%S"
-                            )
-                        )
+                        last_keys[asset_key] = signal_key
+                        data["last_signal_keys"] = last_keys
+                        data["daily_signal_count"] = count + 1
 
-                        if error:
-                            logger.info(
-                                "%s monitor skipped: %s",
-                                asset_key,
-                                error,
-                            )
-                            continue
+                        item["result"] += " - تم إرسال التنبيه"
 
-                        if not signal or not signal.get("valid"):
-                            logger.info(
-                                "%s: no valid signal",
-                                asset_key,
-                            )
-                            continue
-
-                        if app.bot_data.get("alerts_paused", False):
-                            logger.info(
-                                "%s signal found, alerts paused",
-                                asset_key,
-                            )
-                            continue
-
-                        last_keys = app.bot_data.get(
-                            "last_signal_keys", {}
-                        )
-
-                        signal_key = (
-                            candle_time,
-                            signal["direction"],
-                            signal["grade"],
-                        )
-
-                        count = app.bot_data.get(
-                            "daily_signal_count", 0
-                        )
-
-                        if (
-                            signal_key != last_keys.get(asset_key)
-                            and count < MAX_SIGNALS_PER_DAY
-                        ):
-                            await app.bot.send_message(
-                                chat_id=chat_id,
-                                text=format_signal(
-                                    signal,
-                                    asset["name"],
-                                ),
-                            )
-
-                            last_keys[asset_key] = signal_key
-                            app.bot_data["last_signal_keys"] = last_keys
-
-                            app.bot_data["daily_signal_count"] = count + 1
-
-                            logger.info(
-                                "%s automatic signal sent: %s",
-                                asset_key,
-                                signal_key,
-                            )
-
-                    except Exception:
-                        logger.exception(
-                            "%s monitor scan failed",
-                            asset_key,
-                        )
+                except Exception as exc:
+                    item["finished"] = now_text()
+                    item["result"] = f"خطأ أثناء الفحص: {str(exc)[:180]}"
+                    data["monitor_error"] = (
+                        f"{asset['name']}: {str(exc)[:180]}"
+                    )
+                    logger.exception("%s monitor scan failed", asset_key)
 
         except asyncio.CancelledError:
+            data["monitor_state"] = "متوقف"
             raise
 
-        except Exception:
+        except Exception as exc:
+            data["monitor_state"] = "يوجد خطأ"
+            data["monitor_error"] = str(exc)[:180]
             logger.exception("Automatic monitor error")
 
         await asyncio.sleep(MONITOR_INTERVAL)
@@ -615,9 +601,7 @@ async def post_init(app: Application):
     global monitor_task
 
     if monitor_task is None or monitor_task.done():
-        monitor_task = asyncio.create_task(
-            automatic_monitor(app)
-        )
+        monitor_task = asyncio.create_task(automatic_monitor(app))
 
 
 async def post_shutdown(app: Application):
@@ -625,20 +609,16 @@ async def post_shutdown(app: Application):
 
     if monitor_task:
         monitor_task.cancel()
-
         try:
             await monitor_task
         except asyncio.CancelledError:
             pass
-
         monitor_task = None
 
 
 def main():
     if not TOKEN or not WEBHOOK_SECRET or not RENDER_URL:
-        raise RuntimeError(
-            "Missing required environment variables"
-        )
+        raise RuntimeError("Missing required environment variables")
 
     app = (
         Application.builder()
