@@ -40,7 +40,6 @@ def get_gold_candles(interval="5min", outputsize=100):
     )
 
     response.raise_for_status()
-
     data = response.json()
 
     if data.get("status") == "error":
@@ -53,7 +52,6 @@ def get_gold_candles(interval="5min", outputsize=100):
     if not isinstance(values, list) or not values:
         raise RuntimeError("No candle data received")
 
-    # ترتيب الشموع من الأحدث إلى الأقدم
     try:
         values.sort(
             key=lambda candle: datetime.strptime(
@@ -65,7 +63,6 @@ def get_gold_candles(interval="5min", outputsize=100):
     except (KeyError, ValueError, TypeError):
         raise RuntimeError("Invalid candle datetime format")
 
-    # استبعاد الشمعة التي لم تغلق بعد
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     interval_duration = INTERVALS[interval]
 
@@ -90,3 +87,30 @@ def get_gold_candles(interval="5min", outputsize=100):
         raise RuntimeError("No completed candles available")
 
     return closed_candles
+
+
+def check_candle_data(interval="5min"):
+    candles = get_gold_candles(
+        interval=interval,
+        outputsize=100
+    )
+
+    timestamps = [
+        datetime.strptime(
+            candle["datetime"],
+            "%Y-%m-%d %H:%M:%S"
+        )
+        for candle in candles
+    ]
+
+    correct_order = all(
+        timestamps[i] >= timestamps[i + 1]
+        for i in range(len(timestamps) - 1)
+    )
+
+    return {
+        "count": len(candles),
+        "latest": candles[0]["datetime"],
+        "oldest": candles[-1]["datetime"],
+        "correct_order": correct_order
+    }
