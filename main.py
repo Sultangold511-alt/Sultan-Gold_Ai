@@ -9,7 +9,11 @@ from telegram.ext import (
     ContextTypes,
 )
 
-from market_data import get_gold_candles
+from market_data import (
+    get_gold_candles,
+    check_candle_data
+)
+
 from analysis import (
     analyze_trend,
     compare_timeframes,
@@ -63,6 +67,49 @@ async def price(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
 
 
+async def data_check(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    try:
+        timeframes = {
+            "H4": "4h",
+            "H1": "1h",
+            "M15": "15min",
+            "M5": "5min"
+        }
+
+        message = (
+            "🔍 فحص بيانات سلطان الذهب AI\n\n"
+        )
+
+        for name, interval in timeframes.items():
+            result = check_candle_data(interval)
+
+            order_status = (
+                "🟢 صحيح"
+                if result["correct_order"]
+                else "🔴 غير صحيح"
+            )
+
+            message += (
+                f"📊 {name}\n"
+                f"عدد الشموع المغلقة: {result['count']}\n"
+                f"أحدث شمعة: {result['latest']}\n"
+                f"أقدم شمعة: {result['oldest']}\n"
+                f"ترتيب الشموع: {order_status}\n\n"
+            )
+
+        message += (
+            "هذا فحص تقني للبيانات وليس إشارة تداول."
+        )
+
+        await update.message.reply_text(message)
+
+    except Exception:
+        logger.exception("Candle data check failed")
+        await update.message.reply_text(
+            "⚠️ تعذر فحص بيانات الشموع حالياً."
+        )
+
+
 async def analyze(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         h4_candles = get_gold_candles(
@@ -97,7 +144,6 @@ async def analyze(update: Update, context: ContextTypes.DEFAULT_TYPE):
             result["direction"]
         )
 
-        # تقييم توافق قوة الاتجاه بين الفريمين
         if (
             h4_trend["strength"] == "قوي نسبياً"
             and h1_trend["strength"] == "قوي نسبياً"
@@ -161,6 +207,7 @@ def main():
     app.add_handler(CommandHandler("status", status))
     app.add_handler(CommandHandler("price", price))
     app.add_handler(CommandHandler("analyze", analyze))
+    app.add_handler(CommandHandler("data_check", data_check))
 
     app.run_webhook(
         listen="0.0.0.0",
