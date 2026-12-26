@@ -1,4 +1,3 @@
-
 import os
 import requests
 
@@ -13,8 +12,6 @@ INTERVALS = {
     "4h": timedelta(hours=4),
 }
 
-# حدود أولية محافظة لعمر آخر شمعة مغلقة.
-# سنراجعها بعد اختبار البيانات أثناء فتح السوق.
 MAX_CANDLE_AGE_MINUTES = {
     "5min": 20,
     "15min": 45,
@@ -23,7 +20,7 @@ MAX_CANDLE_AGE_MINUTES = {
 }
 
 
-def get_gold_candles(interval="5min", outputsize=100):
+def get_market_candles(symbol="XAU/USD", interval="5min", outputsize=100):
     api_key = os.getenv("TWELVE_DATA_API_KEY")
 
     if not api_key:
@@ -33,22 +30,22 @@ def get_gold_candles(interval="5min", outputsize=100):
         raise ValueError("Unsupported interval")
 
     params = {
-        "symbol": "XAU/USD",
+        "symbol": symbol,
         "interval": interval,
         "outputsize": outputsize,
         "apikey": api_key,
         "format": "JSON",
         "order": "DESC",
-        "timezone": "UTC"
+        "timezone": "UTC",
     }
 
     response = requests.get(
         API_URL,
         params=params,
-        timeout=20
+        timeout=20,
     )
-
     response.raise_for_status()
+
     data = response.json()
 
     if data.get("status") == "error":
@@ -59,15 +56,17 @@ def get_gold_candles(interval="5min", outputsize=100):
     values = data.get("values")
 
     if not isinstance(values, list) or not values:
-        raise RuntimeError("No candle data received")
+        raise RuntimeError(
+            f"No candle data received for {symbol}"
+        )
 
     try:
         values.sort(
             key=lambda candle: datetime.strptime(
                 candle["datetime"],
-                "%Y-%m-%d %H:%M:%S"
+                "%Y-%m-%d %H:%M:%S",
             ),
-            reverse=True
+            reverse=True,
         )
     except (KeyError, ValueError, TypeError):
         raise RuntimeError("Invalid candle datetime format")
@@ -81,7 +80,7 @@ def get_gold_candles(interval="5min", outputsize=100):
         try:
             candle_time = datetime.strptime(
                 candle["datetime"],
-                "%Y-%m-%d %H:%M:%S"
+                "%Y-%m-%d %H:%M:%S",
             )
 
             candle_close_time = candle_time + interval_duration
@@ -98,16 +97,25 @@ def get_gold_candles(interval="5min", outputsize=100):
     return closed_candles
 
 
-def check_candle_data(interval="5min"):
-    candles = get_gold_candles(
+def get_gold_candles(interval="5min", outputsize=100):
+    return get_market_candles(
+        symbol="XAU/USD",
         interval=interval,
-        outputsize=100
+        outputsize=outputsize,
+    )
+
+
+def check_candle_data(interval="5min", symbol="XAU/USD"):
+    candles = get_market_candles(
+        symbol=symbol,
+        interval=interval,
+        outputsize=100,
     )
 
     timestamps = [
         datetime.strptime(
             candle["datetime"],
-            "%Y-%m-%d %H:%M:%S"
+            "%Y-%m-%d %H:%M:%S",
         )
         for candle in candles
     ]
@@ -121,7 +129,7 @@ def check_candle_data(interval="5min"):
         "count": len(candles),
         "latest": candles[0]["datetime"],
         "oldest": candles[-1]["datetime"],
-        "correct_order": correct_order
+        "correct_order": correct_order,
     }
 
 
@@ -133,17 +141,15 @@ def check_candle_freshness(candles, interval):
         return {
             "fresh": False,
             "age_minutes": None,
-            "message": "لا توجد شموع مكتملة"
+            "message": "لا توجد شموع مكتملة",
         }
 
     latest_time = datetime.strptime(
         candles[0]["datetime"],
-        "%Y-%m-%d %H:%M:%S"
+        "%Y-%m-%d %H:%M:%S",
     )
 
-    assumed_close_time = (
-        latest_time + INTERVALS[interval]
-    )
+    assumed_close_time = latest_time + INTERVALS[interval]
 
     now = datetime.now(timezone.utc).replace(tzinfo=None)
 
@@ -157,18 +163,18 @@ def check_candle_freshness(candles, interval):
         return {
             "fresh": False,
             "age_minutes": round(age_minutes, 1),
-            "message": "توقيت الشمعة غير متوقع"
+            "message": "توقيت الشمعة غير متوقع",
         }
 
     if age_minutes > max_age:
         return {
             "fresh": False,
             "age_minutes": round(age_minutes, 1),
-            "message": "بيانات قديمة"
+            "message": "بيانات قديمة",
         }
 
     return {
         "fresh": True,
         "age_minutes": round(age_minutes, 1),
-        "message": "البيانات حديثة ضمن الحد المبدئي"
+        "message": "البيانات حديثة ضمن الحد المبدئي",
     }
