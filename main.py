@@ -2,6 +2,8 @@
 import os
 import logging
 
+from datetime import datetime, timezone, timedelta
+
 from telegram import Update
 from telegram.ext import (
     Application,
@@ -28,6 +30,13 @@ TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET")
 RENDER_URL = os.getenv("RENDER_EXTERNAL_URL")
 
+TIMEFRAME_DURATIONS = {
+    "H4": timedelta(hours=4),
+    "H1": timedelta(hours=1),
+    "M15": timedelta(minutes=15),
+    "M5": timedelta(minutes=5),
+}
+
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
@@ -39,9 +48,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def status(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "🟢 البوت يعمل."
-    )
+    await update.message.reply_text("🟢 البوت يعمل.")
 
 
 async def price(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -56,7 +63,7 @@ async def price(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(
             "🟡 بيانات الذهب من Twelve Data\n\n"
             f"السعر: {latest['close']}\n"
-            f"وقت آخر شمعة: {latest['datetime']}\n\n"
+            f"وقت آخر شمعة: {latest['datetime']} UTC\n\n"
             "هذه بيانات سعرية وليست إشارة تداول."
         )
 
@@ -76,12 +83,30 @@ async def data_check(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "M5": "5min"
         }
 
+        checked_at = datetime.now(timezone.utc)
+
         message = (
             "🔍 فحص بيانات سلطان الذهب AI\n\n"
+            f"وقت الفحص: {checked_at.strftime('%Y-%m-%d %H:%M:%S')} UTC\n\n"
         )
 
         for name, interval in timeframes.items():
             result = check_candle_data(interval)
+
+            latest_time = datetime.strptime(
+                result["latest"],
+                "%Y-%m-%d %H:%M:%S"
+            ).replace(tzinfo=timezone.utc)
+
+            # نفترض أن وقت الشمعة هو وقت بدايتها.
+            # لذلك نضيف مدة الفريم لحساب وقت إغلاقها المفترض.
+            expected_close = (
+                latest_time + TIMEFRAME_DURATIONS[name]
+            )
+
+            age_minutes = (
+                checked_at - expected_close
+            ).total_seconds() / 60
 
             order_status = (
                 "🟢 صحيح"
@@ -89,16 +114,25 @@ async def data_check(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 else "🔴 غير صحيح"
             )
 
+            if age_minutes >= 0:
+                age_text = f"{age_minutes:.1f} دقيقة منذ إغلاقها المفترض"
+            else:
+                age_text = (
+                    f"الوقت المحسوب قبل إغلاقها بـ "
+                    f"{abs(age_minutes):.1f} دقيقة"
+                )
+
             message += (
                 f"📊 {name}\n"
-                f"عدد الشموع المغلقة: {result['count']}\n"
-                f"أحدث شمعة: {result['latest']}\n"
-                f"أقدم شمعة: {result['oldest']}\n"
+                f"عدد الشموع: {result['count']}\n"
+                f"أحدث شمعة: {result['latest']} UTC\n"
+                f"العمر المحسوب: {age_text}\n"
                 f"ترتيب الشموع: {order_status}\n\n"
             )
 
         message += (
-            "هذا فحص تقني للبيانات وليس إشارة تداول."
+            "ℹ️ هذا قياس أولي لعمر الشموع، وليس حكماً نهائياً "
+            "على حداثة السوق أو صلاحية البيانات للتداول."
         )
 
         await update.message.reply_text(message)
