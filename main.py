@@ -16,6 +16,8 @@ from market_data import (
     check_candle_data
 )
 
+from market_session import get_market_session
+
 from analysis import (
     analyze_trend,
     compare_timeframes,
@@ -49,6 +51,31 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def status(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text("🟢 البوت يعمل.")
+
+
+async def market_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    try:
+        state, message = get_market_session()
+
+        icon = "🔴" if state == "closed" else "🟡"
+
+        now = datetime.now(timezone.utc)
+
+        await update.message.reply_text(
+            "👑 سلطان الذهب AI\n\n"
+            "🌍 فحص حالة سوق الذهب\n\n"
+            "الرمز: XAU/USD\n"
+            f"الحالة: {icon} {message}\n"
+            f"وقت الفحص: {now:%Y-%m-%d %H:%M:%S} UTC\n\n"
+            "ℹ️ الفحص يعتمد على الجدول الأسبوعي المعتاد.\n"
+            "العطلات الرسمية وحالة الوسيط لم تُتحقق بعد."
+        )
+
+    except Exception:
+        logger.exception("Market session check failed")
+        await update.message.reply_text(
+            "⚠️ تعذر فحص حالة السوق."
+        )
 
 
 async def price(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -87,7 +114,7 @@ async def data_check(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         message = (
             "🔍 فحص بيانات سلطان الذهب AI\n\n"
-            f"وقت الفحص: {checked_at.strftime('%Y-%m-%d %H:%M:%S')} UTC\n\n"
+            f"وقت الفحص: {checked_at:%Y-%m-%d %H:%M:%S} UTC\n\n"
         )
 
         for name, interval in timeframes.items():
@@ -98,8 +125,6 @@ async def data_check(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 "%Y-%m-%d %H:%M:%S"
             ).replace(tzinfo=timezone.utc)
 
-            # نفترض أن وقت الشمعة هو وقت بدايتها.
-            # لذلك نضيف مدة الفريم لحساب وقت إغلاقها المفترض.
             expected_close = (
                 latest_time + TIMEFRAME_DURATIONS[name]
             )
@@ -114,25 +139,17 @@ async def data_check(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 else "🔴 غير صحيح"
             )
 
-            if age_minutes >= 0:
-                age_text = f"{age_minutes:.1f} دقيقة منذ إغلاقها المفترض"
-            else:
-                age_text = (
-                    f"الوقت المحسوب قبل إغلاقها بـ "
-                    f"{abs(age_minutes):.1f} دقيقة"
-                )
-
             message += (
                 f"📊 {name}\n"
                 f"عدد الشموع: {result['count']}\n"
                 f"أحدث شمعة: {result['latest']} UTC\n"
-                f"العمر المحسوب: {age_text}\n"
+                f"العمر المحسوب: {age_minutes:.1f} دقيقة\n"
                 f"ترتيب الشموع: {order_status}\n\n"
             )
 
         message += (
-            "ℹ️ هذا قياس أولي لعمر الشموع، وليس حكماً نهائياً "
-            "على حداثة السوق أو صلاحية البيانات للتداول."
+            "ℹ️ هذا قياس أولي لعمر الشموع "
+            "وليس حكماً نهائياً على صلاحية البيانات."
         )
 
         await update.message.reply_text(message)
@@ -146,28 +163,12 @@ async def data_check(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def analyze(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
-        h4_candles = get_gold_candles(
-            interval="4h",
-            outputsize=100
-        )
-
-        h1_candles = get_gold_candles(
-            interval="1h",
-            outputsize=100
-        )
-
-        m15_candles = get_gold_candles(
-            interval="15min",
-            outputsize=100
-        )
-
-        m5_candles = get_gold_candles(
-            interval="5min",
-            outputsize=100
-        )
+        h4_candles = get_gold_candles("4h", 100)
+        h1_candles = get_gold_candles("1h", 100)
+        m15_candles = get_gold_candles("15min", 100)
+        m5_candles = get_gold_candles("5min", 100)
 
         result = compare_timeframes(h4_candles, h1_candles)
-
         zones = calculate_support_resistance(m15_candles)
 
         h4_trend = analyze_trend(h4_candles)
@@ -198,26 +199,20 @@ async def analyze(update: Update, context: ContextTypes.DEFAULT_TYPE):
         message = (
             "👑 سلطان الذهب AI\n\n"
             "📊 تحليل الذهب متعدد الفريمات\n\n"
-
             f"اتجاه H4: {h4_trend['trend']}\n"
             f"قوة H4: {h4_trend['strength']}\n\n"
-
             f"اتجاه H1: {h1_trend['trend']}\n"
             f"قوة H1: {h1_trend['strength']}\n\n"
-
             f"الاتجاه العام: {result['direction']}\n"
             f"حالة الاتجاه: {result['message']}\n"
             f"قوة الاتجاه العامة: {overall_strength}\n\n"
-
             "📍 مناطق M15\n"
             f"الدعم: {zones['support']}\n"
             f"المقاومة: {zones['resistance']}\n\n"
-
             "🎯 تأكيد الدخول M5\n"
             f"التأكيد: {entry['confirmation']}\n"
             f"قوة التأكيد: {entry['strength']}\n"
             f"الحالة: {entry['signal']}\n\n"
-
             "⚠️ هذا تحليل فني تجريبي وليس نصيحة مالية. "
             "لا توجد إشارة تداول معتمدة."
         )
@@ -242,6 +237,7 @@ def main():
     app.add_handler(CommandHandler("price", price))
     app.add_handler(CommandHandler("analyze", analyze))
     app.add_handler(CommandHandler("data_check", data_check))
+    app.add_handler(CommandHandler("market_status", market_status))
 
     app.run_webhook(
         listen="0.0.0.0",
