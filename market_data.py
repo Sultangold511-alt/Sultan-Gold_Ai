@@ -13,6 +13,15 @@ INTERVALS = {
     "4h": timedelta(hours=4),
 }
 
+# حدود أولية محافظة لعمر آخر شمعة مغلقة.
+# سنراجعها بعد اختبار البيانات أثناء فتح السوق.
+MAX_CANDLE_AGE_MINUTES = {
+    "5min": 20,
+    "15min": 45,
+    "1h": 150,
+    "4h": 540,
+}
+
 
 def get_gold_candles(interval="5min", outputsize=100):
     api_key = os.getenv("TWELVE_DATA_API_KEY")
@@ -113,4 +122,53 @@ def check_candle_data(interval="5min"):
         "latest": candles[0]["datetime"],
         "oldest": candles[-1]["datetime"],
         "correct_order": correct_order
+    }
+
+
+def check_candle_freshness(candles, interval):
+    if interval not in INTERVALS:
+        raise ValueError("Unsupported interval")
+
+    if not candles:
+        return {
+            "fresh": False,
+            "age_minutes": None,
+            "message": "لا توجد شموع مكتملة"
+        }
+
+    latest_time = datetime.strptime(
+        candles[0]["datetime"],
+        "%Y-%m-%d %H:%M:%S"
+    )
+
+    assumed_close_time = (
+        latest_time + INTERVALS[interval]
+    )
+
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+
+    age_minutes = (
+        now - assumed_close_time
+    ).total_seconds() / 60
+
+    max_age = MAX_CANDLE_AGE_MINUTES[interval]
+
+    if age_minutes < 0:
+        return {
+            "fresh": False,
+            "age_minutes": round(age_minutes, 1),
+            "message": "توقيت الشمعة غير متوقع"
+        }
+
+    if age_minutes > max_age:
+        return {
+            "fresh": False,
+            "age_minutes": round(age_minutes, 1),
+            "message": "بيانات قديمة"
+        }
+
+    return {
+        "fresh": True,
+        "age_minutes": round(age_minutes, 1),
+        "message": "البيانات حديثة ضمن الحد المبدئي"
     }
