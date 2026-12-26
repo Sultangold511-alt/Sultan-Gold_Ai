@@ -11,18 +11,13 @@ from telegram.ext import (
     ContextTypes,
 )
 
-from market_data import (
-    get_gold_candles,
-    check_candle_data
-)
-
+from market_data import get_gold_candles, check_candle_data
 from market_session import get_market_session
-
 from analysis import (
     analyze_trend,
     compare_timeframes,
     calculate_support_resistance,
-    confirm_entry_m5
+    confirm_entry_m5,
 )
 
 logging.basicConfig(level=logging.INFO)
@@ -56,9 +51,7 @@ async def status(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def market_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         state, message = get_market_session()
-
         icon = "🔴" if state == "closed" else "🟡"
-
         now = datetime.now(timezone.utc)
 
         await update.message.reply_text(
@@ -80,16 +73,12 @@ async def market_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def price(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
-        candles = get_gold_candles(
-            interval="5min",
-            outputsize=2
-        )
-
+        candles = get_gold_candles("5min", 2)
         latest = candles[0]
 
         await update.message.reply_text(
             "🟡 بيانات الذهب من Twelve Data\n\n"
-            f"السعر: {latest['close']}\n"
+            f"آخر إغلاق متاح: {latest['close']}\n"
             f"وقت آخر شمعة: {latest['datetime']} UTC\n\n"
             "هذه بيانات سعرية وليست إشارة تداول."
         )
@@ -148,7 +137,7 @@ async def data_check(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
 
         message += (
-            "ℹ️ هذا قياس أولي لعمر الشموع "
+            "ℹ️ هذا قياس أولي لعمر الشموع، "
             "وليس حكماً نهائياً على صلاحية البيانات."
         )
 
@@ -163,6 +152,21 @@ async def data_check(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def analyze(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
+        # منع التحليل خلال الإغلاق الأسبوعي المعتاد
+        state, session_message = get_market_session()
+
+        if state == "closed":
+            await update.message.reply_text(
+                "👑 سلطان الذهب AI\n\n"
+                "🔴 السوق مغلق\n\n"
+                f"السبب: {session_message}\n\n"
+                "تم إيقاف التحليل مؤقتاً.\n"
+                "يمكنك طلب التحليل بعد عودة السوق "
+                "ضمن ساعات التداول المعتادة.\n\n"
+                "⚠️ لا توجد إشارة تداول."
+            )
+            return
+
         h4_candles = get_gold_candles("4h", 100)
         h1_candles = get_gold_candles("1h", 100)
         m15_candles = get_gold_candles("15min", 100)
