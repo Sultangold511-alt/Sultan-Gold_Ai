@@ -147,16 +147,14 @@ async def is_owner(update, context):
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
-    owner_id = context.application.bot_data.get("owner_chat_id")
+    owner_id = int(os.getenv("OWNER_USER_ID", "0"))
 
-    if owner_id is None:
-        context.application.bot_data["owner_chat_id"] = chat_id
-    elif owner_id != chat_id:
-        await update.message.reply_text(
-            "🔒 البوت مخصص لصاحبه فقط."
-        )
-        return
-
+if owner_id == 0 or chat_id != owner_id:
+    await update.message.reply_text(
+        "🔒 هذا البوت مخصص لصاحبه فقط."
+    )
+    return
+context.application.bot_data["owner_chat_id"] = chat_id
     await update.message.reply_text(
         "👑 أهلاً بك في سلطان الذهب AI\n\n"
         "🟢 تم تسجيل حساب المالك.\n"
