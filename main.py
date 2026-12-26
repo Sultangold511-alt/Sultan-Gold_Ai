@@ -25,6 +25,7 @@ logger = logging.getLogger(__name__)
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET")
 RENDER_URL = os.getenv("RENDER_EXTERNAL_URL")
+OWNER_USER_ID = int(os.getenv("OWNER_USER_ID", "0"))
 
 DAMASCUS = ZoneInfo("Asia/Damascus")
 
@@ -132,10 +133,10 @@ def format_signal(signal, asset_name):
 
 
 async def is_owner(update, context):
-    owner_id = context.application.bot_data.get("owner_chat_id")
-    chat_id = update.effective_chat.id if update.effective_chat else None
+    owner_id = OWNER_USER_ID
+    chat_id = update.effective_user.id if update.effective_user else None
 
-    if owner_id is None or chat_id != owner_id:
+    if owner_id == 0 or chat_id != owner_id:
         if update.message:
             await update.message.reply_text(
                 "🔒 هذا البوت مخصص لصاحبه فقط."
@@ -146,18 +147,19 @@ async def is_owner(update, context):
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    chat_id = update.effective_chat.id
-    owner_id = int(os.getenv("OWNER_USER_ID", "0"))
+    chat_id = update.effective_user.id if update.effective_user else None
 
-if owner_id == 0 or chat_id != owner_id:
-    await update.message.reply_text(
-        "🔒 هذا البوت مخصص لصاحبه فقط."
-    )
-    return
-context.application.bot_data["owner_chat_id"] = chat_id
+    if OWNER_USER_ID == 0 or chat_id != OWNER_USER_ID:
+        await update.message.reply_text(
+            "🔒 هذا البوت مخصص لصاحبه فقط."
+        )
+        return
+
+    context.application.bot_data["owner_chat_id"] = chat_id
+
     await update.message.reply_text(
         "👑 أهلاً بك في سلطان الذهب AI\n\n"
-        "🟢 تم تسجيل حساب المالك.\n"
+        "🟢 تم التحقق من حساب المالك.\n"
         "📡 المراقبة التلقائية مفعّلة.\n\n"
         "📊 الأصول:\n"
         "🟡 الذهب XAU/USD\n"
@@ -617,6 +619,9 @@ async def post_shutdown(app: Application):
 def main():
     if not TOKEN or not WEBHOOK_SECRET or not RENDER_URL:
         raise RuntimeError("Missing required environment variables")
+
+    if OWNER_USER_ID == 0:
+        raise RuntimeError("Missing OWNER_USER_ID environment variable")
 
     app = (
         Application.builder()
