@@ -2,7 +2,7 @@
 import os
 import logging
 
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 
 from telegram import Update
 from telegram.ext import (
@@ -11,8 +11,14 @@ from telegram.ext import (
     ContextTypes,
 )
 
-from market_data import get_gold_candles, check_candle_data
+from market_data import (
+    get_gold_candles,
+    check_candle_data,
+    check_candle_freshness,
+)
+
 from market_session import get_market_session
+
 from analysis import (
     analyze_trend,
     compare_timeframes,
@@ -27,11 +33,11 @@ TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET")
 RENDER_URL = os.getenv("RENDER_EXTERNAL_URL")
 
-TIMEFRAME_DURATIONS = {
-    "H4": timedelta(hours=4),
-    "H1": timedelta(hours=1),
-    "M15": timedelta(minutes=15),
-    "M5": timedelta(minutes=5),
+TIMEFRAMES = {
+    "H4": "4h",
+    "H1": "1h",
+    "M15": "15min",
+    "M5": "5min",
 }
 
 
@@ -92,13 +98,6 @@ async def price(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def data_check(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
-        timeframes = {
-            "H4": "4h",
-            "H1": "1h",
-            "M15": "15min",
-            "M5": "5min"
-        }
-
         checked_at = datetime.now(timezone.utc)
 
         message = (
@@ -106,21 +105,10 @@ async def data_check(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"وقت الفحص: {checked_at:%Y-%m-%d %H:%M:%S} UTC\n\n"
         )
 
-        for name, interval in timeframes.items():
+        for name, interval in TIMEFRAMES.items():
+            candles = get_gold_candles(interval, 100)
             result = check_candle_data(interval)
-
-            latest_time = datetime.strptime(
-                result["latest"],
-                "%Y-%m-%d %H:%M:%S"
-            ).replace(tzinfo=timezone.utc)
-
-            expected_close = (
-                latest_time + TIMEFRAME_DURATIONS[name]
-            )
-
-            age_minutes = (
-                checked_at - expected_close
-            ).total_seconds() / 60
+            freshness = check_candle_freshness(candles, interval)
 
             order_status = (
                 "🟢 صحيح"
@@ -128,17 +116,32 @@ async def data_check(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 else "🔴 غير صحيح"
             )
 
+            fresh_status = (
+                "🟢 حديثة"
+                if freshness["fresh"]
+                else "🔴 تحتاج فحص"
+            )
+
+            age = freshness["age_minutes"]
+            age_text = (
+                f"{age} دقيقة"
+                if age is not None
+                else "غير متاح"
+            )
+
             message += (
                 f"📊 {name}\n"
                 f"عدد الشموع: {result['count']}\n"
                 f"أحدث شمعة: {result['latest']} UTC\n"
-                f"العمر المحسوب: {age_minutes:.1f} دقيقة\n"
-                f"ترتيب الشموع: {order_status}\n\n"
+                f"عمر البيانات: {age_text}\n"
+                f"الحداثة: {fresh_status}\n"
+                f"الترتيب: {order_status}\n"
+                f"التفصيل: {freshness['message']}\n\n"
             )
 
         message += (
-            "ℹ️ هذا قياس أولي لعمر الشموع، "
-            "وليس حكماً نهائياً على صلاحية البيانات."
+            "ℹ️ حدود الحداثة الحالية أولية وتحتاج اختباراً "
+            "أثناء ساعات التداول."
         )
 
         await update.message.reply_text(message)
@@ -152,7 +155,7 @@ async def data_check(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def analyze(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
-        # منع التحليل خلال الإغلاق الأسبوعي المعتاد
+        # أولاً: التحقق من حالة السوق
         state, session_message = get_market_session()
 
         if state == "closed":
@@ -161,16 +164,56 @@ async def analyze(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 "🔴 السوق مغلق\n\n"
                 f"السبب: {session_message}\n\n"
                 "تم إيقاف التحليل مؤقتاً.\n"
-                "يمكنك طلب التحليل بعد عودة السوق "
-                "ضمن ساعات التداول المعتادة.\n\n"
                 "⚠️ لا توجد إشارة تداول."
             )
             return
 
-        h4_candles = get_gold_candles("4h", 100)
-        h1_candles = get_gold_candles("1h", 100)
-        m15_candles = get_gold_candles("15min", 100)
-        m5_candles = get_gold_candles("5min", 100)
+        # ثانياً: جلب بيانات الفريمات الأربعة
+        candles_by_name = {}
+
+        for name, interval in TIMEFRAMES.items():
+            candles_by_name[name] = get_gold_candles(
+                interval=interval,
+                outputsize=100
+            )
+
+        # ثالثاً: التحقق من حداثة كل فريم
+        freshness_results = {}
+
+        for name, interval in TIMEFRAMES.items():
+            freshness_results[name] = check_candle_freshness(
+                candles_by_name[name],
+                interval
+            )
+
+        stale_timeframes = [
+            name
+            for name, result in freshness_results.items()
+            if not result["fresh"]
+        ]
+
+        if stale_timeframes:
+            details = "\n".join(
+                f"• {name}: {freshness_results[name]['message']} "
+                f"({freshness_results[name]['age_minutes']} دقيقة)"
+                for name in stale_timeframes
+            )
+
+            await update.message.reply_text(
+                "👑 سلطان الذهب AI\n\n"
+                "⚠️ تم إيقاف التحليل\n\n"
+                "بعض بيانات السوق قديمة أو غير صالحة:\n"
+                f"{details}\n\n"
+                "لن يصدر البوت أي إشارة حتى يتم التحقق "
+                "من حداثة البيانات."
+            )
+            return
+
+        # رابعاً: بدء التحليل بعد اجتياز الفحص
+        h4_candles = candles_by_name["H4"]
+        h1_candles = candles_by_name["H1"]
+        m15_candles = candles_by_name["M15"]
+        m5_candles = candles_by_name["M5"]
 
         result = compare_timeframes(h4_candles, h1_candles)
         zones = calculate_support_resistance(m15_candles)
